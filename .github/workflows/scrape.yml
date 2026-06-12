@@ -1,0 +1,50 @@
+name: Scan appartements Paris
+
+on:
+  schedule:
+    # Toutes les 10 min (repo PUBLIC = minutes illimitées).
+    # Repo PRIVÉ : passe à "*/30 * * * *" pour tenir dans les 2000 min/mois.
+    # NB: GitHub peut décaler les crons de quelques minutes en heure de pointe.
+    - cron: "*/10 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write # nécessaire pour committer data/seen_listings.json
+
+concurrency:
+  group: scrape
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run scraper
+        env:
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_APP_PASSWORD: ${{ secrets.EMAIL_APP_PASSWORD }}
+          ALERT_RECIPIENT: ${{ secrets.ALERT_RECIPIENT }} # optionnel
+          ENABLED_SOURCES: ${{ vars.ENABLED_SOURCES }} # optionnel (def: bienici,pap)
+        run: python -m scraper.main
+
+      - name: Commit state (anti-doublons)
+        run: |
+          git config user.name "apartment-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/seen_listings.json
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: update seen listings [skip ci]"
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+            git push
+          fi
